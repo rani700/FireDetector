@@ -1,0 +1,41 @@
+# FireDetector configuration — all settings live here.
+
+camera:
+  # Webcam index (0 = default Mac camera) OR an RTSP/HTTP URL string.
+  # Examples:
+  #   source: 0
+  #   source: "rtsp://user:pass@192.168.1.50:554/stream1"
+  source: 0
+  width: 1280
+  height: 720
+  fps_limit: 15          # cap processing FPS to save CPU
+
+detector:
+  # Stage 1: fast color+motion heuristic (no model needed).
+  heuristic:
+    enabled: true
+    min_fire_area_pct: 0.4   # % of frame that must look like fire to flag
+    motion_required: true    # require flicker/motion (reduces static-object FPs)
+  # Stage 2: optional YOLO fire/smoke model. Needs `pip install ultralytics`.
+  yolo:
+    enabled: false
+    weights: "models/fire.pt"  # path to a fire/smoke-trained YOLO .pt
+    conf: 0.4
+
+verifier:
+  # Stage 3: local Gemma vision confirmation (offline via Ollama).
+  enabled: true
+  model: "gemma4:e2b"    # Gemma 4 edge variant (multimodal, runs offline)
+  cooldown_sec: 8        # min seconds between Gemma calls (it's the slow stage)
+  timeout_sec: 30
+
+alerts:
+  save_snapshots: true
+  snapshot_dir: "captures"
+  log_file: "captures/alerts.log"
+  sound: true            # play a system beep on confirmed fire (macOS)
+  cooldown_sec: 20       # min seconds between repeated alerts for same event
+
+display:
+  show_window: true      # show annotated live preview window
+  window_name: "FireDetector"

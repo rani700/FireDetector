@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FireDetector — Live Monitor</title>
+<style>
+  :root {
+    --bg: #0d0f14; --panel: #161a22; --panel2: #1d222c;
+    --line: #2a313d; --text: #e6e9ef; --muted: #8a93a3;
+    --fire: #ff5b2e; --fire2: #ffae42; --ok: #36d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 14px 20px; border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #14171f, #0d0f14);
+  }
+  header h1 { font-size: 17px; font-weight: 600; letter-spacing: .3px; }
+  .flame { font-size: 20px; filter: drop-shadow(0 0 6px var(--fire)); }
+  .status-pills { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    font-size: 12px; padding: 4px 10px; border-radius: 999px;
+    background: var(--panel2); border: 1px solid var(--line); color: var(--muted);
+  }
+  .pill b { color: var(--text); font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+         background: var(--muted); margin-right: 6px; vertical-align: middle; }
+  .dot.live { background: var(--ok); box-shadow: 0 0 8px var(--ok);
+              animation: pulse 1.6s infinite; }
+  .dot.fire { background: var(--fire); box-shadow: 0 0 10px var(--fire); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.35} }
+
+  main { display: grid; grid-template-columns: 1.6fr 1fr; gap: 16px; padding: 16px; }
+  @media (max-width: 900px){ main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line);
+           border-radius: 12px; overflow: hidden; }
+  .panel h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .8px;
+              color: var(--muted); padding: 12px 16px; border-bottom: 1px solid var(--line); }
+
+  .feed-wrap { position: relative; background: #000; aspect-ratio: 16/9; }
+  .feed-wrap img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .feed-banner {
+    position: absolute; top: 12px; left: 12px; padding: 6px 12px;
+    border-radius: 8px; font-weight: 700; font-size: 13px; letter-spacing: .5px;
+    background: rgba(0,0,0,.55); border: 1px solid var(--line); display: none;
+  }
+  .feed-banner.fire { display: block; color: #fff;
+    background: rgba(255,91,46,.9); border-color: var(--fire);
+    animation: pulse 1s infinite; }
+  .feed-banner.candidate { display: block; color: var(--fire2);
+    border-color: var(--fire2); }
+
+  .alerts { max-height: 70vh; overflow-y: auto; }
+  .alert { display: flex; gap: 12px; padding: 12px 16px;
+           border-bottom: 1px solid var(--line); }
+  .alert:hover { background: var(--panel2); }
+  .alert img { width: 92px; height: 64px; object-fit: cover; border-radius: 6px;
+               border: 1px solid var(--line); background:#000; flex: none; }
+  .alert .meta { flex: 1; min-width: 0; }
+  .alert .top { display: flex; align-items: center; gap: 8px; }
+  .sev { font-size: 11px; font-weight: 700; text-transform: uppercase;
+         padding: 2px 8px; border-radius: 6px; letter-spacing: .5px; }
+  .sev.high { background:#3a1410; color:var(--fire); border:1px solid var(--fire); }
+  .sev.medium { background:#33240c; color:var(--fire2); border:1px solid var(--fire2); }
+  .sev.low { background:#13261c; color:var(--ok); border:1px solid var(--ok); }
+  .sev.none { background:var(--panel2); color:var(--muted); border:1px solid var(--line); }
+  .alert .time { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .alert .desc { margin-top: 4px; }
+  .alert .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .empty { padding: 40px 16px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+  <header>
+    <span class="flame">🔥</span>
+    <h1>FireDetector — Live Monitor</h1>
+    <div class="status-pills">
+      <span class="pill"><span id="liveDot" class="dot"></span><span id="liveTxt">connecting…</span></span>
+      <span class="pill">detector <b id="detTxt">—</b></span>
+      <span class="pill">model <b id="modelTxt">—</b></span>
+      <span class="pill">alerts <b id="countTxt">0</b></span>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Live feed</h2>
+      <div class="feed-wrap">
+        <img src="/video_feed" alt="live feed">
+        <div id="banner" class="feed-banner"></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Alerts</h2>
+      <div id="alerts" class="alerts">
+        <div class="empty">No fire detected yet. Monitoring…</div>
+      </div>
+    </section>
+  </main>
+
+<script>
+let ALERTS = [];
+
+// --- initial load: fetch current alerts/status once, then go live via SSE ---
+async function initialLoad() {
+  try {
+    const [st, al] = await Promise.all([
+      fetch('/api/status').then(r => r.json()),
+      fetch('/api/alerts').then(r => r.json()),
+    ]);
+    ALERTS = al;
+    renderStatus(st);
+    renderAlerts(ALERTS);
+  } catch (e) { /* SSE will still try */ }
+}
+
+// --- Server-Sent Events: instant push for alerts + status changes ---
+function connectSSE() {
+  const es = new EventSource('/api/stream');
+  es.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'alert') {
+      ALERTS.unshift(msg.alert);
+      renderAlerts(ALERTS);
+      onNewAlert(msg.alert);              // beep + flash
+    } else if (msg.type === 'status') {
+      renderStatus(msg.status);
+    }
+  };
+  es.onerror = () => {                    // browser auto-reconnects; reflect it
+    document.getElementById('liveTxt').textContent = 'reconnecting…';
+    document.getElementById('liveDot').className = 'dot';
+  };
+}
+
+// short WebAudio beep so the browser alerts even if the tab is unfocused
+function browserBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'square'; o.frequency.value = 880;
+    o.connect(g); g.connect(ctx.destination);
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.5);
+    o.start(); o.stop(ctx.currentTime + 0.5);
+  } catch (e) { /* autoplay may be blocked until user interacts */ }
+}
+
+function onNewAlert(a) {
+  browserBeep();
+  document.title = `🔥 FIRE — ${a.severity}`;
+  const b = document.getElementById('banner');
+  b.className = 'feed-banner fire';
+  b.textContent = `🔥 FIRE — ${a.severity}`;
+  if (Notification && Notification.permission === 'granted') {
+    new Notification('🔥 Fire detected', { body: a.description });
+  }
+}
+
+function renderStatus(s) {
+  const dot = document.getElementById('liveDot');
+  const txt = document.getElementById('liveTxt');
+  if (s.fire)        { dot.className = 'dot fire'; txt.textContent = 'FIRE'; }
+  else if (s.running){ dot.className = 'dot live'; txt.textContent = 'live'; }
+  else               { dot.className = 'dot';      txt.textContent = 'stopped'; }
+  document.getElementById('detTxt').textContent =
+    s.candidate ? `${s.detector} ${(+s.score).toFixed(2)}` : 'idle';
+  document.getElementById('modelTxt').textContent = s.model || '—';
+
+  const b = document.getElementById('banner');
+  if (s.fire)         { b.className = 'feed-banner fire'; b.textContent = `🔥 FIRE — ${s.severity}`; }
+  else if (s.candidate){ b.className = 'feed-banner candidate'; b.textContent = '⚠ candidate'; }
+  else                { b.className = 'feed-banner'; }
+}
+
+function renderAlerts(list) {
+  ALERTS = list;
+  document.getElementById('countTxt').textContent = list.length;
+  const wrap = document.getElementById('alerts');
+  if (!list.length) {
+    wrap.innerHTML = '<div class="empty">No fire detected yet. Monitoring…</div>';
+    return;
+  }
+  wrap.innerHTML = list.map(a => `
+    <div class="alert">
+      ${a.snapshot ? `<img src="/captures/${a.snapshot}" alt="snapshot">` : ''}
+      <div class="meta">
+        <div class="top">
+          <span class="sev ${a.severity}">${a.severity}</span>
+          <span class="time">${a.time.replace('T',' ')}</span>
+        </div>
+        <div class="desc">${escapeHtml(a.description)}</div>
+        <div class="sub">confidence ${a.confidence} · ${a.detector} ${a.score}</div>
+      </div>
+    </div>`).join('');
+}
+
+function escapeHtml(s){ const d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+
+// Ask for desktop notification permission (best-effort).
+if (window.Notification && Notification.permission === 'default') {
+  Notification.requestPermission();
+}
+
+initialLoad();
+connectSSE();
+</script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+# Core (lightweight, required) — fully offline at runtime
+opencv-python>=4.9
+numpy>=1.26
+pyyaml>=6.0
+ollama>=0.3.0
+flask>=3.0
+
+# Optional YOLO fire/smoke detector stage. Heavy (pulls torch).
+# Install separately if you want stage 2:  pip install ultralytics
+# ultralytics>=8.2
